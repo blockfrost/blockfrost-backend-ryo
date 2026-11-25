@@ -10,6 +10,7 @@ import {
   paymentCredToBech32Address,
 } from '../../../utils/validation.js';
 import { SQLQuery } from '../../../sql/index.js';
+import { nutlinkMetadataRequestCount, requestErrorLabels } from '../../../utils/prometheus.js';
 
 async function route(fastify: FastifyInstance) {
   fastify.route({
@@ -66,11 +67,17 @@ async function route(fastify: FastifyInstance) {
               maxContentLength: 100_000,
             });
 
+            nutlinkMetadataRequestCount.inc({
+              error_code: 'none',
+              status_code: String(reply.status),
+            });
+
             if (reply?.data && typeof reply.data === 'object') {
               rows[0].metadata = reply.data;
             }
           }
         } catch (error) {
+          nutlinkMetadataRequestCount.inc(requestErrorLabels(error));
           console.warn(`Failed to fetch nutlink metadata from URL: ${url}.`, error);
         }
 

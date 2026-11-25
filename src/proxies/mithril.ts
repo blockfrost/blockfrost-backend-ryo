@@ -5,6 +5,7 @@ import { handle500 } from '../utils/error-handler.js';
 import { convertStreamToString } from '@blockfrost/blockfrost-utils/lib/fastify.js';
 import { matchUrlToEndpoint } from '../utils/string-utils.js';
 import { appendLocationToSnapshot } from '../utils/mithril.js';
+import { mithrilRequestCount, requestErrorLabels } from '../utils/prometheus.js';
 
 export const registerMithrilProxy = (app: FastifyInstance) => {
   const config = getConfig();
@@ -42,12 +43,22 @@ export const registerMithrilProxy = (app: FastifyInstance) => {
       }
     },
     replyOptions: {
+      onError: (reply, { error }) => {
+        mithrilRequestCount.inc(requestErrorLabels(error));
+        reply.send(error);
+      },
       onResponse: async (request, reply, res) => {
         // On error status code add response body with Blockfrost JSON error
         // On success:
         // If mithrilCDN is set then modify response from /artifact/snapshot/:digest and /artifact/snapshots endpoints
         // Otherwise just pass the unmodified response
         const isErrorResponse = reply.statusCode >= 400;
+        const statusCode = String(reply.statusCode);
+
+        mithrilRequestCount.inc({
+          error_code: isErrorResponse ? 'unknown' : 'none',
+          status_code: statusCode,
+        });
 
         if (isErrorResponse) {
           // error response returned from the proxy can originate from:

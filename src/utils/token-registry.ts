@@ -2,6 +2,7 @@ import axios, { isAxiosError } from 'axios';
 import * as Sentry from '@sentry/node';
 import { Asset } from '../types/responses/assets.js';
 import { getConfig } from '../config.js';
+import { tokenRegistryRequestCount, requestErrorLabels } from './prometheus.js';
 
 const CONFIG_TOKEN_REGISTRY_URL = getConfig().tokenRegistryUrl;
 const CONFIG_TOKEN_REGISTRY_ENABLED = getConfig().tokenRegistryEnabled;
@@ -56,6 +57,8 @@ export const fetchAssetMetadata = async (
       headers: { 'User-Agent': 'Blockfrost Backend RYO' },
     });
 
+    tokenRegistryRequestCount.inc({ error_code: 'none', status_code: String(response.status) });
+
     if (response?.data?.name !== undefined && response?.data?.description !== undefined) {
       return transformTokenRegistryAsset(response.data);
     } else {
@@ -68,6 +71,8 @@ export const fetchAssetMetadata = async (
       return null;
     }
   } catch (error) {
+    tokenRegistryRequestCount.inc(requestErrorLabels(error));
+
     if (isAxiosError(error) && error.response?.status === 404) {
       // 404 just means asset is not in token registry
       // console.info(`Failed to fetch metadata for asset ${asset}`, error.message);

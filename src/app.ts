@@ -10,6 +10,7 @@ import { createRequire } from 'module';
 import { registerMithrilProxy } from './proxies/mithril.js';
 import fastifyMetrics from 'fastify-metrics';
 import { initMetrics } from './utils/metrics.js';
+import { initPrometheusMetrics } from './utils/prometheus.js';
 
 const esmRequire = createRequire(import.meta.url);
 const packageJson = esmRequire('../package.json');
@@ -79,6 +80,7 @@ const start = (options = {}): FastifyInstance => {
     // Expose the registry to pm2-prom-module after the metrics plugin loads.
     // The exporter on port 9988 collects metrics from all PM2 workers.
     if (config.server.prometheusMetrics) {
+      initPrometheusMetrics(app);
       const stopMetrics = initMetrics(app.metrics.client.register);
 
       app.addHook('onClose', async () => stopMetrics());
