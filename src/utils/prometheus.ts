@@ -27,7 +27,7 @@ const NOOP_COUNTER: CounterLike = {
 };
 
 export let mithrilRequestCount: CounterLike = NOOP_COUNTER;
-export let tokenRegiestryRequestCount: CounterLike = NOOP_COUNTER;
+export let tokenRegistryRequestCount: CounterLike = NOOP_COUNTER;
 export let nutlinkMetadataRequestCount: CounterLike = NOOP_COUNTER;
 export let dbsyncRequestCount: CounterLike = NOOP_COUNTER;
 
@@ -72,14 +72,14 @@ export const initPrometheusMetrics = (fastify: FastifyInstance) => {
 
   mithrilRequestCount = getOrCreateCounter(
     client,
-    'blockfrost_target_target_mithril_request_count',
+    'blockfrost_ryo_target_mithril_request_count',
     'Total Mithril request count with error/status labels.',
     ['error_code', 'status_code'],
   );
 
-  tokenRegiestryRequestCount = getOrCreateCounter(
+  tokenRegistryRequestCount = getOrCreateCounter(
     client,
-    'blockfrost_ryo_target_token_regiestry_request_count',
+    'blockfrost_ryo_target_token_registry_request_count',
     'Total token registry request count with error/status labels.',
     ['error_code', 'status_code'],
   );
@@ -97,4 +97,17 @@ export const initPrometheusMetrics = (fastify: FastifyInstance) => {
     'Total dbsync connect/query count with error/status labels.',
     ['error_code', 'status_code'],
   );
+};
+
+export const requestErrorLabels = (error: unknown) => {
+  const failure = error as {
+    code?: string | number;
+    statusCode?: number;
+    response?: { status?: number };
+  } | null;
+
+  return {
+    error_code: String(failure?.code ?? 'unknown'),
+    status_code: String(failure?.response?.status ?? failure?.statusCode ?? 'unknown'),
+  };
 };

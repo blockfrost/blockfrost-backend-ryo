@@ -1,7 +1,7 @@
 {
   description = "Blockfrost API backend";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
   outputs = { self, nixpkgs }:
     let
@@ -12,10 +12,7 @@
       ];
       forAllSystems = f: lib.genAttrs supportedSystems (system: f system);
       legacyPkgs = nixpkgs.legacyPackages;
-      default = lib.genAttrs supportedSystems (system: import ./default.nix {
-        inherit system;
-        pkgs = legacyPkgs.${system};
-      });
+      default = lib.genAttrs supportedSystems (system: legacyPkgs.${system}.callPackage ./default.nix {});
       shell = lib.genAttrs supportedSystems (system: import ./shell.nix {
         inherit system;
         pkgs = legacyPkgs.${system};
@@ -23,7 +20,7 @@
     in
     {
       packages = forAllSystems (system: {
-        inherit (default.${system}) blockfrost-backend-ryo;
+        inherit (default.${system}) blockfrost-backend-ryo blockfrost-backend-ryo-wrapper blockfrost-backend-ryo-test-mainnet blockfrost-backend-ryo-test-preview blockfrost-backend-ryo-test-preprod;
         dockerImage =
           let
             configs = legacyPkgs.${system}.runCommand "app-configs" { }
@@ -32,15 +29,16 @@
                 cp -a ${self.packages.${system}.blockfrost-backend-ryo}/libexec/source/config $out/app/config
               '';
           in
-          legacyPkgs.${system}.dockerTools.buildImage {
+          legacyPkgs.${system}.dockerTools.buildLayeredImage {
             name = "backend-ryo";
-            copyToRoot = [ configs ];
+            contents = [ configs ];
             config = {
               Cmd = [ "${self.packages.${system}.blockfrost-backend-ryo}/bin/blockfrost-backend-ryo" ];
               WorkingDir = "/app";
+              ExposedPorts = { "3000/tcp" = { }; };
             };
           };
-        default = self.packages.${system}.blockfrost-backend-ryo;
+        default = self.packages.${system}.blockfrost-backend-ryo-wrapper;
       });
       checks = forAllSystems (system: {
         inherit (self.packages.${system}) blockfrost-backend-ryo dockerImage;

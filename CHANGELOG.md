@@ -7,6 +7,214 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.1] - 2026-11-16
+
+### Fixed
+
+- Handle stake deregistration and re-registration in one transaction when listing pool delegators and calculating live stake and live pledge (#367).
+- Exclude delegations cleared by pool retirement from pool delegators, live stake, live pledge and account pool associations (#366).
+
+### Changed
+
+- `/pools/{pool_id}` sums the live stake of all pools from unspent outputs and one reward index lookup per account (#366).
+
+## [7.0.0] - 2026-11-09
+
+### Changed
+
+- Node.js 24 or newer is required.
+- Bump dependencies, including Sentry 11, fastify-metrics 14 (`@prometheus-io/client`), config 5 and TypeScript 6.
+- Nix: bump nixpkgs, which now ships Node.js 24.22.1 and brotli 1.2.1, and drop the overlay that built them from source
+
+## [6.8.3] - 2026-10-25
+
+### Changed
+
+- Nix: properly updates Node.js to 24.22.1
+
+## [6.8.2] - 2026-10-23
+
+### Changed
+
+- Nix: build and run with Node.js 24.22.1 instead of the nixpkgs default, and update the pinned nixpkgs to 26.05.
+
+## [6.8.1] - 2026-10-16
+
+### Changed
+
+- Prometheus latency summaries are disabled by default; enable with `server.prometheusMetricsSummaries` or `BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS_SUMMARIES=true`.
+
+### Fixed
+
+- Clear slow-request timers on client disconnect to release request state promptly.
+- Bound PM2 metrics collection and IPC sends, and remove metrics listeners when the server closes.
+- Release shutdown listeners on server close and avoid creating an unused app on import.
+
+## [6.8.0] - 2026-09-02
+
+### Added
+
+- New `counted` field in `/governance/proposals/:tx_hash/:cert_index/votes`, indicating whether the vote counts toward the proposal's tally: only the voter's latest vote counts, and a DRep vote stops counting if the DRep deregisters while the proposal is still live (blockfrost/openapi#466)
+
+### Changed
+
+- Constitutional committee voters in `/governance/proposals/:tx_hash/:cert_index/votes` are now CIP-129 `cc_hot1...` ids instead of raw hex (blockfrost/openapi#465)
+- Updated `@blockfrost/openapi` to 0.1.93
+
+## [6.7.2] - 2026-08-05
+
+### Added
+
+- `from`/`to` query parameters of `/assets/:asset/transactions` are now functional: block-range filtering (`block_number[:tx_index]`, inclusive), matching `/addresses/:address/transactions`. The parameters were parsed since 1.0.0 but never applied to the query (and were stripped by schema validation).
+
+### Changed
+
+- Updated `@blockfrost/openapi` to 0.1.91, which declares the `from`/`to` parameters of `/assets/:asset/transactions`
+
+### Fixed
+
+- `/accounts/:stake_address` no longer reports `registered: false` (and `active: false` with a null `pool_id`) for accounts whose latest deregistration and re-registration happened in the same transaction. Certificate comparisons now use `(tx_id, cert_index)` in ledger order instead of bare `tx_id` (#349)
+
+## [6.7.1] - 2026-07-15
+
+### Added
+
+- Optional `dbSync.addressTotalsTxOutLimit` config option (env `BLOCKFROST_CONFIG_DBSYNC_ADDRESS_TOTALS_TX_OUT_LIMIT`): `/addresses/:address/total` and `/accounts/:stake_address/addresses/total` respond with HTTP 400 for addresses/accounts exceeding the configured tx output count. Disabled by default.
+
+### Changed
+
+- Improved query performance of `/accounts/:stake_address/addresses/total` and `/addresses/:address/total` by aggregating in a single pass over `tx_out` and `ma_tx_out`, determining spent outputs via `tx_out.consumed_by_tx_id`. Asset-heavy addresses that previously timed out now complete, with order-of-magnitude speedups on large accounts. Requires cardano-db-sync with consumed-tx-out tracking enabled (the `tx_out` insert option set to `consumed` or `prune`).
+
+## [6.7.0] - 2026-06-23
+
+### Added
+
+- New `/scripts/:script_hash/utxos` endpoint — paged list of UTXOs holding the given script as a reference script (CIP-33), usable as reference inputs (CIP-31). Resolves a script hash directly to its deployment UTXOs without enumerating addresses. Requires cardano-db-sync with consumed-tx-out tracking enabled (the `tx_out` insert option set to `consumed` or `prune`), as the query filters unspent outputs via `tx_out.consumed_by_tx_id`.
+
+### Changed
+
+- Improved query performance of `/governance/dreps/:drep_id/votes` and `/accounts/:stake_address/delegations` by paginating before joining auxiliary tables.
+
+## [6.6.1] - 2026-06-18
+
+### Security
+
+- Updated `@fastify/http-proxy` to `11.5.0` (pulls `@fastify/reply-from` `12.6.2`).
+- Updated `vitest` and `@vitest/coverage-v8` to `4.1.9`.
+- Updated `@blockfrost/blockfrost-utils` to `3.0.0`, which drops its `pm2` dependency and removes the transitive `vm2` package from the dependency tree entirely.
+- Upgraded further dependencies flagged by `yarn npm audit`: `fastify` `5.8.5`, `axios` `1.18.0`, `@sentry/node` `10.58.0`, `@blockfrost/blockfrost-js` `6.1.1`, `ajv` `8.20.0` and `path-to-regexp` `8.4.2`.
+
+## [6.6.0] - 2026-06-08
+
+### Added
+
+- New fields on `/governance/dreps` response: `has_script`, `amount`, `retired`, `expired`, `last_active_epoch` and an embedded `metadata` object.
+- New query params on `/governance/dreps`: `order_by=amount`, `retired=true|false` and `expired=true|false` filters.
+
+### Changed
+
+- Optimized `/governance/proposals/:gov_action_id/metadata` and `/governance/dreps/:drep_id/metadata` queries. Requires new index: `bf_idx_off_chain_vote_fetch_error_anchor` (see README)
+
+## [6.5.0] - 2026-05-15
+
+### Added
+
+#### Deposit fields on registration history endpoints
+
+- New `deposit` field per row in `/accounts/:stake_address/registrations` response — deposit paid at the registration cert (`null` on `deregistered` rows). Falls back to the `key_deposit` protocol parameter at the registration's epoch when the underlying db-sync row predates the addition of the `deposit` column.
+- New `deposit` field per row in `/governance/dreps/:drep_id/updates` response — string lovelace amount on `registered`; `null` on `deregistered` and `updated`.
+
+#### Constitutional committee endpoints
+
+- New `/governance/committee` endpoint — current constitutional committee snapshot, including its source `NewCommittee` governance action (when applicable), quorum threshold, member count, and member list with cold/hot credentials (`cc_cold_*` / `cc_hot_*`), authorization status, and term expiration. Also surfaces the post-`NoConfidence` dissolved state via `is_dissolved: true`: `members`, `quorum_numerator`, and `quorum_denominator` are all `null`, and `proposal_*` / `gov_action_id` point at the `NoConfidence` action that dissolved the committee.
+- New `/governance/committee/votes` endpoint — paged list of all constitutional committee votes ever cast (across all committees and members)
+- New `/governance/committee/:cc_id/votes` endpoint — paged list of votes filtered by CIP-129 committee credential. Accepts both hot (`cc_hot1...`) and cold (`cc_cold1...`) bech32 ids; cold queries aggregate votes across every hot key the cold key has ever authorized
+
+## [6.4.3] - 2026-04-28
+
+### Fixed
+
+- Fixed `/governance/proposals/:gov_action_id` returning a 500 error for `gov_action_id`s that use the minimal CIP-0129 encoding for `cert_index = 0` (32-byte payload, no trailing index byte)
+
+## [6.4.2] - 2026-04-24
+
+### Added
+
+- `Protocol version 11` intra-era, cost model mappings in epoch parameters
+
+### Fixed
+
+- Optimized `/governance/proposals/:tx_hash/:cert_index/votes` query CPU usage. Requires new index: `bf_idx_voting_procedure_gov_action_proposal_id` (see README)
+
+## [6.4.1] - 2026-04-07
+
+### Fixed
+
+- Optimized `/governance/dreps/:drep_id/delegators` query. Reduces execution time and buffer hits for large dreps like `drep_always_abstain`
+
+## [6.4.0] - 2026-03-30
+
+### Changed
+
+- Replaced `idle_session_timeout` (server-side Postgres setting) with `idleTimeoutMillis` (client-side pg-pool setting) for idle connection cleanup. Set via `dbSync.idleTimeoutMs` in config or `BLOCKFROST_CONFIG_DBSYNC_IDLE_TIMEOUT_MS` env var (value in milliseconds). Disabled by default (pg-pool falls back to its own 10,000ms default). The previous `dbSync.idleSessionTimeoutMs` / `BLOCKFROST_CONFIG_DBSYNC_IDLE_SESSION_TIMEOUT_MS` options are removed.
+- Exposed `min` pool size option. Set via `dbSync.minConnections` in config or `BLOCKFROST_CONFIG_DBSYNC_MIN_CONN` env var. Disabled by default (pg-pool defaults to 0).
+
+### Fixed
+
+- Fixed connection leak in `/accounts/:stake_address/utxos` where the DB connection was not released on 404 responses
+
+## [6.3.4] - 2026-03-17
+
+### Added
+
+- Configurable `idle_session_timeout` for dbsync connections. Set via `dbSync.idleSessionTimeoutMs` in config or `BLOCKFROST_CONFIG_DBSYNC_IDLE_SESSION_TIMEOUT_MS` env var (value in milliseconds). Cleans up zombie connections from restarted PM2 instances. Disabled by default
+
+### Fixed
+
+- Fixed connection leak in `/governance/proposals/:gov_action_id/metadata` where the DB connection was not released on validation failure
+
+## [6.3.3] - 2026-03-13
+
+### Fixed
+
+- Fixed `/health` timeout race condition where the timeout log would fire even when the DB connection succeeded in time
+
+## [6.3.2] - 2026-03-11
+
+### Changed
+
+- Optimized `/accounts/:stake_address/addresses` query by applying pagination before joining back to `tx_out`, significantly reducing execution time for large result sets
+
+### Fixed
+
+- CI: Fixed NixOS integration test commands to use `nix develop` with flakes
+
+## [6.3.1] - 2026-03-04
+
+### Added
+
+- Added configurable `statement_timeout` for DB Sync queries. Configurable via `dbSync.statementTimeout` in config or `BLOCKFROST_CONFIG_DBSYNC_STATEMENT_TIMEOUT` env var (value in milliseconds). Defaults to no timeout (PostgreSQL server default)
+- Configurable slow request detection. When `server.slowRequestThresholdMs` (or env `BLOCKFROST_CONFIG_SERVER_SLOW_REQUEST_THRESHOLD_MS`) is set, a warning is logged for any request that has not completed within the given number of milliseconds. Disabled by default
+- Configurable DB connectivity timeout for the `/health` endpoint. When `server.healthCheckDbTimeoutMs` (or env `BLOCKFROST_CONFIG_SERVER_HEALTH_CHECK_DB_TIMEOUT_MS`) is set, `/health` returns `{ is_healthy: false }` instead of hanging if the DB connection takes longer than the configured value. Disabled by default
+- Configurable connection timeout for acquiring a DB connection from the pool. Set via `dbSync.connectionTimeoutMs` in config or `BLOCKFROST_CONFIG_DBSYNC_CONNECTION_TIMEOUT_MS` env var (value in milliseconds). Defaults to no timeout
+
+### Changed
+
+- Nutlink:
+  - Nutlink metadata fetch errors are no longer reported to Sentry
+  - Improved error message and log level changed from error to warn
+
+### Fixed
+
+- Stream handle leak on client disconnect during unpaged responses
+
+## [6.3.0] - 2026-03-02
+
+### Added
+
+- `tx_slot`, `block_height` and `block_time` fields to `/accounts/{stake_address}/delegations`, `/accounts/{stake_address}/registrations`, `/accounts/{stake_address}/withdrawals`, `/accounts/{stake_address}/mirs` endpoints
+- `treasury_donation` field to `/txs/{hash}` endpoint
+
 ## [6.2.0] - 2026-02-12
 
 ### Added

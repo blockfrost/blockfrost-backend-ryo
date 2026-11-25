@@ -44,8 +44,24 @@ export const loadConfig = () => {
     !config.has('server.prometheusMetrics')
       ? process.env.BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS === 'true'
       : config.get<boolean>('server.prometheusMetrics');
+  const prometheusMetricsSummaries =
+    process.env.BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS_SUMMARIES !== undefined
+      ? process.env.BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS_SUMMARIES === 'true'
+      : config.has('server.prometheusMetricsSummaries')
+        ? config.get<boolean>('server.prometheusMetricsSummaries')
+        : false;
 
   const features = config.has('server.features') ? config.get<string[]>('server.features') : [];
+  const slowRequestThresholdMs = process.env.BLOCKFROST_CONFIG_SERVER_SLOW_REQUEST_THRESHOLD_MS
+    ? Number(process.env.BLOCKFROST_CONFIG_SERVER_SLOW_REQUEST_THRESHOLD_MS)
+    : config.has('server.slowRequestThresholdMs')
+      ? config.get<number>('server.slowRequestThresholdMs')
+      : undefined;
+  const healthCheckDbTimeoutMs = process.env.BLOCKFROST_CONFIG_SERVER_HEALTH_CHECK_DB_TIMEOUT_MS
+    ? Number(process.env.BLOCKFROST_CONFIG_SERVER_HEALTH_CHECK_DB_TIMEOUT_MS)
+    : config.has('server.healthCheckDbTimeoutMs')
+      ? config.get<number>('server.healthCheckDbTimeoutMs')
+      : undefined;
 
   // dbSync
   const databaseSyncHost =
@@ -63,6 +79,35 @@ export const loadConfig = () => {
   const databaseSyncMaxConnections = process.env.BLOCKFROST_CONFIG_DBSYNC_MAX_CONN
     ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_MAX_CONN)
     : config.get<number>('dbSync.maxConnections');
+  const databaseSyncStatementTimeout = process.env.BLOCKFROST_CONFIG_DBSYNC_STATEMENT_TIMEOUT
+    ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_STATEMENT_TIMEOUT)
+    : config.has('dbSync.statementTimeout')
+      ? config.get<number>('dbSync.statementTimeout')
+      : undefined;
+  const databaseSyncConnectionTimeoutMs = process.env.BLOCKFROST_CONFIG_DBSYNC_CONNECTION_TIMEOUT_MS
+    ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_CONNECTION_TIMEOUT_MS)
+    : config.has('dbSync.connectionTimeoutMs')
+      ? config.get<number>('dbSync.connectionTimeoutMs')
+      : undefined;
+  // Optional guard for /addresses/:address/total and /accounts/:stake_address/addresses/total.
+  // When set, requests for addresses/accounts with more tx outputs than the limit
+  // are rejected with 400 instead of running the expensive aggregation.
+  // Disabled (undefined or 0) by default.
+  const addressTotalsTxOutLimit = process.env.BLOCKFROST_CONFIG_DBSYNC_ADDRESS_TOTALS_TX_OUT_LIMIT
+    ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_ADDRESS_TOTALS_TX_OUT_LIMIT)
+    : config.has('dbSync.addressTotalsTxOutLimit')
+      ? config.get<number>('dbSync.addressTotalsTxOutLimit')
+      : undefined;
+  const databaseSyncIdleTimeoutMs = process.env.BLOCKFROST_CONFIG_DBSYNC_IDLE_TIMEOUT_MS
+    ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_IDLE_TIMEOUT_MS)
+    : config.has('dbSync.idleTimeoutMs')
+      ? config.get<number>('dbSync.idleTimeoutMs')
+      : undefined;
+  const databaseSyncMinConnections = process.env.BLOCKFROST_CONFIG_DBSYNC_MIN_CONN
+    ? Number(process.env.BLOCKFROST_CONFIG_DBSYNC_MIN_CONN)
+    : config.has('dbSync.minConnections')
+      ? config.get<number>('dbSync.minConnections')
+      : undefined;
   const ssl = config.has('dbSync.ssl') ? { rejectUnauthorized: false } : false;
   const databaseSyncApplicationName =
     process.env.BLOCKFROST_CONFIG_APPLICATION_NAME ??
@@ -135,7 +180,10 @@ export const loadConfig = () => {
       port,
       debug,
       prometheusMetrics,
+      prometheusMetricsSummaries,
       features,
+      slowRequestThresholdMs,
+      healthCheckDbTimeoutMs,
     },
     dbSync: {
       host: databaseSyncHost,
@@ -144,8 +192,13 @@ export const loadConfig = () => {
       password: databaseSyncPassword,
       database: databaseSyncDatabase,
       maxConnections: databaseSyncMaxConnections,
+      statementTimeout: databaseSyncStatementTimeout,
+      connectionTimeoutMs: databaseSyncConnectionTimeoutMs,
+      idleTimeoutMs: databaseSyncIdleTimeoutMs,
+      minConnections: databaseSyncMinConnections,
       ssl,
       applicationName: databaseSyncApplicationName,
+      addressTotalsTxOutLimit,
     },
     network: network as Network,
     genesis,

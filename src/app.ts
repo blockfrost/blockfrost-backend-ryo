@@ -9,8 +9,8 @@ import { errorHandler, notFoundHandler } from './utils/error-handler.js';
 import { createRequire } from 'module';
 import { registerMithrilProxy } from './proxies/mithril.js';
 import fastifyMetrics from 'fastify-metrics';
-import { initMetrics } from 'pm2-prom-module-client';
-import { initPrometheusMetrics, mithrilRequestCount } from './utils/prometheus.js';
+import { initMetrics } from './utils/metrics.js';
+import { initPrometheusMetrics } from './utils/prometheus.js';
 
 const esmRequire = createRequire(import.meta.url);
 const packageJson = esmRequire('../package.json');
@@ -29,6 +29,23 @@ const start = (options = {}): FastifyInstance => {
       release: `blockfrost-backend@${packageJson.version}`,
       serverName: os.hostname(),
       sampleRate: 0.01,
+      // Sentry 11 collects request data by default, keep the v10 baseline.
+      dataCollection: {
+        userInfo: false,
+        cookies: false,
+        httpHeaders: {
+          request: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+          response: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+        },
+        httpBodies: [],
+        urlQueryParams: { deny: ['forwarded', '-ip', 'remote-', 'via', '-user'] },
+        databaseQueryData: false,
+        queues: false,
+      },
+      integrations: [
+        // Sentry 11 captures Fastify handler errors automatically, ryo never reported them.
+        Sentry.fastifyIntegration({ shouldHandleError: () => false }),
+      ],
     });
   }
 
@@ -47,11 +64,12 @@ const start = (options = {}): FastifyInstance => {
   if (config.server.prometheusMetrics) {
     app.register(fastifyMetrics, {
       endpoint: '/prometheus',
-      // routeMetrics: {
-      //   enabled: true,
-      //   registeredRoutesOnly: true,
-      //   groupStatusCodes: true,
-      // },
+      routeMetrics: {
+        enabled: {
+          histogram: true,
+          summary: config.server.prometheusMetricsSummaries,
+        },
+      },
       defaultMetrics: {
         enabled: true,
       },
@@ -59,48 +77,81 @@ const start = (options = {}): FastifyInstance => {
   }
 
   app.after(() => {
-    // Initialize PM2 metrics aggregation after fastify-metrics is registered.
-    // This uses app.after() to ensure the metrics plugin is fully loaded before
-    // exposing the Prometheus registry to pm2-prom-module. When running in PM2
-    // cluster mode, pm2-prom-module-client will send metrics from this instance
-    // to pm2-prom-module (listening on port 9988 by default), which aggregates metrics across
-    // all cluster instances and exposes them at http://localhost:9988/metrics.
-    // See: https://github.com/VeXell/pm2-prom-module
+    // Expose the registry to pm2-prom-module after the metrics plugin loads.
+    // The exporter on port 9988 collects metrics from all PM2 workers.
     if (config.server.prometheusMetrics) {
       initPrometheusMetrics(app);
-      initMetrics(app.metrics.client.register);
+      const stopMetrics = initMetrics(app.metrics.client.register);
+
+      app.addHook('onClose', async () => stopMetrics());
+      if (process.env.NODE_APP_INSTANCE !== undefined) {
+        // hack to deal with pm2 not doing metrics right
+        app.metrics.client.register.setDefaultLabels({
+          node_instance: process.env.NODE_APP_INSTANCE,
+        });
+      }
+
+      new app.metrics.client.Gauge({
+        name: 'pg_pool_total_count',
+        help: 'total pg_pool connections',
+        collect() {
+          this.set(app.pg.dbSync.pool.totalCount);
+        },
+      });
+      new app.metrics.client.Gauge({
+        name: 'pg_pool_idle_count',
+        help: 'idle pg_pool connections',
+        collect() {
+          this.set(app.pg.dbSync.pool.idleCount);
+        },
+      });
+      new app.metrics.client.Gauge({
+        name: 'pg_pool_waiting_count',
+        help: 'waiting pg_pool connections',
+        collect() {
+          this.set(app.pg.dbSync.pool.waitingCount);
+        },
+      });
     }
   });
 
   app.setErrorHandler((error, request, reply) => {
-    if (request.url.startsWith('/mithril')) {
-      const rawErrorCode = (error as { code?: string | number }).code;
-      const rawStatusCode =
-        (error as { statusCode?: number }).statusCode ||
-        (reply.statusCode >= 400 ? reply.statusCode : undefined);
-
-      mithrilRequestCount.inc({
-        error_code:
-          rawErrorCode !== undefined
-            ? String(rawErrorCode)
-            : rawStatusCode !== undefined
-              ? 'unknown'
-              : 'unknown',
-        status_code:
-          rawStatusCode !== undefined
-            ? String(rawStatusCode)
-            : rawErrorCode !== undefined
-              ? 'unknown'
-              : 'unknown',
-      });
-    }
-
     errorHandler(error as FastifyError, request, reply);
   });
 
   app.setNotFoundHandler((request, reply) => {
     notFoundHandler(request, reply);
   });
+
+  if (config.server.slowRequestThresholdMs !== undefined) {
+    const threshold = config.server.slowRequestThresholdMs;
+
+    app.addHook('onRequest', (request, reply, done) => {
+      request.slowTimer = setTimeout(() => {
+        console.warn(
+          `Slow request detected: ${request.method} ${request.url} — no response after ${threshold}ms`,
+        );
+      }, threshold);
+      // A disconnect can happen while the handler is still waiting on the database.
+      reply.raw.once('close', () => clearSlowTimer(request));
+      done();
+    });
+
+    const clearSlowTimer = (request: { slowTimer: ReturnType<typeof setTimeout> | undefined }) => {
+      clearTimeout(request.slowTimer);
+      request.slowTimer = undefined;
+    };
+
+    app.addHook('onResponse', (request, _reply, done) => {
+      clearSlowTimer(request);
+      done();
+    });
+
+    app.addHook('onError', (request, _reply, _error, done) => {
+      clearSlowTimer(request);
+      done();
+    });
+  }
 
   app.register(fastifyPostgres, {
     name: 'dbSync',
@@ -112,6 +163,14 @@ const start = (options = {}): FastifyInstance => {
     password: config.dbSync.password,
     ssl: config.dbSync.ssl,
     application_name: config.dbSync.applicationName,
+    statement_timeout: config.dbSync.statementTimeout,
+    connectionTimeoutMillis: config.dbSync.connectionTimeoutMs,
+    ...(config.dbSync.idleTimeoutMs !== undefined && {
+      idleTimeoutMillis: config.dbSync.idleTimeoutMs,
+    }),
+    ...(config.dbSync.minConnections !== undefined && {
+      min: config.dbSync.minConnections,
+    }),
   });
 
   // proxies
@@ -175,6 +234,10 @@ const start = (options = {}): FastifyInstance => {
   registerRoute(app, import('./routes/epochs/number/stakes/pool-id.js'));
 
   // governance
+  // committee
+  registerRoute(app, import('./routes/governance/committee/index.js'));
+  registerRoute(app, import('./routes/governance/committee/votes.js'));
+  registerRoute(app, import('./routes/governance/committee/cc-id/votes.js'));
   // tx_hash/cert_index routes
   registerRoute(app, import('./routes/governance/dreps/index.js'));
   registerRoute(app, import('./routes/governance/dreps/drep-id/index.js'));
@@ -239,6 +302,7 @@ const start = (options = {}): FastifyInstance => {
   registerRoute(app, import('./routes/scripts/script_hash/cbor.js'));
   registerRoute(app, import('./routes/scripts/script_hash/json.js'));
   registerRoute(app, import('./routes/scripts/script_hash/redeemers.js'));
+  registerRoute(app, import('./routes/scripts/script_hash/utxos.js'));
   registerRoute(app, import('./routes/scripts/datum/datum-hash/index.js'));
   registerRoute(app, import('./routes/scripts/datum/datum-hash/cbor.js'));
 
@@ -260,16 +324,19 @@ const start = (options = {}): FastifyInstance => {
   // utils
   registerRoute(app, import('./routes/utils/addresses/xpub/xpub/role/index.js'));
 
-  process.on('SIGINT', () => {
+  const stop = () => {
     app.close();
 
     console.info('Server stopped');
     process.exit(0);
+  };
+
+  process.on('SIGINT', stop);
+  app.addHook('onClose', async () => {
+    process.off('SIGINT', stop);
   });
 
   return app;
 };
-
-start();
 
 export default start;

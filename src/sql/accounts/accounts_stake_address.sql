@@ -20,25 +20,63 @@ queried_pool AS (
       FROM delegation
       WHERE addr_id = sa.id
     )
-    AND sr.tx_id = (
-      SELECT MAX(tx_id)
+    -- certificates within one tx apply in cert_index order, so ties on tx_id
+    -- are broken by cert_index (e.g. dereg + re-reg in the same tx)
+    AND (sr.tx_id, sr.cert_index) = (
+      SELECT tx_id, cert_index
       FROM stake_registration
       WHERE addr_id = sa.id
+      ORDER BY tx_id DESC, cert_index DESC
+      LIMIT 1
     )
     AND (
-      sr.tx_id > (
-        SELECT COALESCE(MAX(tx_id), 0) -- handles IS NULL option so we don't have to run that query again
+      ROW(sr.tx_id, sr.cert_index) > COALESCE((
+        SELECT ROW(tx_id, cert_index)
         FROM stake_deregistration
         WHERE addr_id = sa.id
-      )
+        ORDER BY tx_id DESC, cert_index DESC
+        LIMIT 1
+      ), ROW(-1::bigint, -1::integer))
     )
     AND (
-      d.tx_id > (
-        SELECT COALESCE(MAX(tx_id), 0) -- delegation must be after latest deregistration
+      ROW(d.tx_id, d.cert_index) > COALESCE(( -- delegation must be after latest deregistration
+        SELECT ROW(tx_id, cert_index)
         FROM stake_deregistration
         WHERE addr_id = sa.id
-      )
+        ORDER BY tx_id DESC, cert_index DESC
+        LIMIT 1
+      ), ROW(-1::bigint, -1::integer))
     )
+    -- skip a delegation made before its pool's last retirement took effect:
+    -- the ledger removed it then (active_epoch_no is the delegation epoch + 2)
+    AND d.active_epoch_no >= COALESCE((
+      SELECT MAX(pr.retiring_epoch)
+      FROM pool_retire pr
+      WHERE pr.hash_id = d.pool_hash_id
+        AND pr.retiring_epoch <= (
+          SELECT epoch_no
+          FROM current_epoch
+        )
+        -- a later certificate of the pool before the retiring epoch cancels the retirement
+        AND NOT EXISTS (
+          SELECT 1
+          FROM (
+              SELECT pu.registered_tx_id AS "tx_id",
+                pu.cert_index
+              FROM pool_update pu
+              WHERE pu.hash_id = pr.hash_id
+              UNION ALL
+              SELECT pr_next.announced_tx_id,
+                pr_next.cert_index
+              FROM pool_retire pr_next
+              WHERE pr_next.hash_id = pr.hash_id
+            ) cert
+            JOIN tx ON (tx.id = cert.tx_id)
+            JOIN block b ON (b.id = tx.block_id)
+          WHERE ROW(cert.tx_id, cert.cert_index) > ROW(pr.announced_tx_id, pr.cert_index)
+            AND b.epoch_no < pr.retiring_epoch
+        )
+    ), 0) + 2
 ),
 queried_drep AS (
   SELECT 
@@ -116,12 +154,18 @@ SELECT sa.view AS "stake_address",
       )
   ) AS "active_epoch",
   (
+    -- compare (tx_id, cert_index) so a dereg + re-reg within the same tx
+    -- resolves in ledger (cert_index) order
     COALESCE(
-      (SELECT MAX(tx_id) FROM stake_registration WHERE addr_id = (SELECT * FROM queried_addr)),
-      0
+      (SELECT ROW(tx_id, cert_index) FROM stake_registration
+        WHERE addr_id = (SELECT * FROM queried_addr)
+        ORDER BY tx_id DESC, cert_index DESC LIMIT 1),
+      ROW(-1::bigint, -1::integer)
     ) > COALESCE(
-      (SELECT MAX(tx_id) FROM stake_deregistration WHERE addr_id = (SELECT * FROM queried_addr)),
-      0
+      (SELECT ROW(tx_id, cert_index) FROM stake_deregistration
+        WHERE addr_id = (SELECT * FROM queried_addr)
+        ORDER BY tx_id DESC, cert_index DESC LIMIT 1),
+      ROW(-1::bigint, -1::integer)
     )
   ) AS "registered",
   (

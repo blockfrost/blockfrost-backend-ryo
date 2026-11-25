@@ -5,6 +5,9 @@ export interface RequestParameters {
     count: number;
     page: number;
     order: Order;
+    order_by?: 'amount';
+    retired?: boolean;
+    expired?: boolean;
   };
 }
 export interface RequestParametersDRepID {
@@ -28,6 +31,16 @@ export interface DReps {
   drep_id: string;
   hex: string;
   has_script: boolean;
+  amount: string;
+  retired: boolean;
+  expired: boolean;
+  last_active_epoch: number | null;
+  metadata_url: string | null;
+  metadata_hash: string | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  metadata_json: any;
+  metadata_bytes: string | null;
+  metadata_fetch_error: string | null;
 }
 
 export interface DRepsDrepID {
@@ -40,6 +53,7 @@ export interface DRepsDrepID {
   retired: boolean;
   expired: boolean;
   last_active_epoch: number | null;
+  deposit: string | null;
 }
 
 export interface DRepsDrepIDDelegators {
@@ -60,7 +74,8 @@ export interface DRepsDrepIDMetadata {
 export interface DRepsDrepIDUpdates {
   tx_hash: string;
   cert_index: number;
-  action: 'registered' | 'deregistered';
+  action: 'registered' | 'deregistered' | 'updated';
+  deposit: string | null;
 }
 
 export interface DRepsDrepIDVotes {
@@ -165,7 +180,9 @@ export interface ProposalsProposalVotes {
   voter_role: 'constitutional_committee' | 'drep' | 'spo';
   voter: string;
   voter_has_script: boolean;
+  cc_voter_has_script: boolean | null;
   vote: 'yes' | 'no' | 'abstain';
+  counted: boolean;
 }
 
 export interface ProposalsProposalMetadata {
@@ -258,4 +275,60 @@ export interface ProposalsProposalWithdrawals {
   cert_index: number;
   stake_address: string;
   amount: string;
+}
+
+export interface RequestParametersCommitteeCCID {
+  Params: {
+    cc_id: string;
+  };
+  Querystring: {
+    count: number;
+    page: number;
+    order: Order;
+  };
+}
+
+export type CommitteeMemberStatus = 'authorized' | 'not_authorized' | 'resigned';
+
+export interface CommitteeMember {
+  cc_cold_hex: string;
+  cc_cold_has_script: boolean;
+  cc_hot_hex: string | null;
+  cc_hot_has_script: boolean | null;
+  status: CommitteeMemberStatus;
+  expiration_epoch: number;
+}
+
+export interface CommitteeQuorum {
+  numerator: number;
+  denominator: number;
+}
+
+export interface Committee {
+  proposal_tx_hash: string | null;
+  proposal_index: number | null;
+  is_dissolved: boolean;
+  quorum: CommitteeQuorum;
+  members: CommitteeMember[];
+}
+
+export interface CommitteeVote {
+  tx_hash: string;
+  voter_hot_hex: string;
+  voter_hot_has_script: boolean;
+  proposal_tx_hash: string;
+  proposal_index: number;
+  governance_type:
+    | 'hard_fork_initiation'
+    | 'new_committee'
+    | 'new_constitution'
+    | 'info_action'
+    | 'no_confidence'
+    | 'parameter_change'
+    | 'treasury_withdrawals';
+  vote: 'yes' | 'no' | 'abstain';
+  metadata_url: string | null;
+  metadata_hash: string | null;
+  block_height: number;
+  block_time: number;
 }

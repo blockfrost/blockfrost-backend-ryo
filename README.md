@@ -50,6 +50,8 @@ If you are using an authenticated db connection that requires a password, you'd 
     debug: true
     # Whether to expose /prometheus endpoint
     prometheusMetrics: false
+    # Collect latency percentiles per worker; requires prometheusMetrics. Uses additional memory.
+    prometheusMetricsSummaries: false
   # Cardano DB Sync SQL connection
   dbSync:
     host: 'cdbsync-dev.mydomain.com'
@@ -57,6 +59,11 @@ If you are using an authenticated db connection that requires a password, you'd 
     database: 'dbname'
     # Optionally define a password
     password: 'randomstringthatissolongandpowerfulthatnoonecanguess'
+    # Optional guard for /addresses/:address/total and /accounts/:stake_address/addresses/total.
+    # When set, requests for addresses/accounts with more tx outputs than the limit are
+    # rejected with HTTP 400 instead of running the expensive aggregation, which can take
+    # minutes for the largest addresses on mainnet. Disabled by default (0 also disables it).
+    # addressTotalsTxOutLimit: 1000000
   # Cardano network - mainnet, testnet, preview, preprod, custom
   network: 'mainnet'
   # path to the folder containing genesis data. If left blank, ./genesis/${network} will be used
@@ -75,7 +82,7 @@ If you are using an authenticated db connection that requires a password, you'd 
 <details>
 <summary>:bulb: All config variables can be also set via environment variables which take precedence over values from a config file.</summary>
 
-These values are `BLOCKFROST_CONFIG_SERVER_PORT`, `BLOCKFROST_CONFIG_SERVER_DEBUG`, `BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS`, `BLOCKFROST_CONFIG_DBSYNC_HOST`, `BLOCKFROST_CONFIG_DBSYNC_USER`, `BLOCKFROST_CONFIG_DBSYNC_DATABASE`, `BLOCKFROST_CONFIG_DBSYNC_MAX_CONN`, `BLOCKFROST_CONFIG_NETWORK`, `BLOCKFROST_CONFIG_GENESIS_DATA_FOLDER`, `BLOCKFROST_CONFIG_TOKEN_REGISTRY_URL`.
+These values are `BLOCKFROST_CONFIG_SERVER_PORT`, `BLOCKFROST_CONFIG_SERVER_DEBUG`, `BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS`, `BLOCKFROST_CONFIG_SERVER_PROMETHEUS_METRICS_SUMMARIES`, `BLOCKFROST_CONFIG_DBSYNC_HOST`, `BLOCKFROST_CONFIG_DBSYNC_USER`, `BLOCKFROST_CONFIG_DBSYNC_DATABASE`, `BLOCKFROST_CONFIG_DBSYNC_MAX_CONN`, `BLOCKFROST_CONFIG_DBSYNC_ADDRESS_TOTALS_TX_OUT_LIMIT`, `BLOCKFROST_CONFIG_NETWORK`, `BLOCKFROST_CONFIG_GENESIS_DATA_FOLDER`, `BLOCKFROST_CONFIG_TOKEN_REGISTRY_URL`.
 
 </details>
 
@@ -123,6 +130,8 @@ CREATE INDEX IF NOT EXISTS bf_idx_tx_out_stakeaddr_covering ON public.tx_out (st
 CREATE INDEX IF NOT EXISTS bf_idx_tx_id_covering ON public.tx (id) INCLUDE (block_id, block_index, hash);
 CREATE INDEX IF NOT EXISTS bf_idx_tx_out_sa_paycred_script_id
 ON tx_out (stake_address_id, payment_cred, address_has_script, id);
+CREATE INDEX IF NOT EXISTS bf_idx_voting_procedure_gov_action_proposal_id ON voting_procedure (gov_action_proposal_id);
+CREATE INDEX IF NOT EXISTS bf_idx_off_chain_vote_fetch_error_anchor ON off_chain_vote_fetch_error (voting_anchor_id, id);
 ```
 
 ### Experimental features
@@ -278,3 +287,20 @@ blockfrost-ryo can be configured to run with any genesis parameters. Setting net
 ## Developing
 
 This is an open-source project and anyone is welcome to contribute, please see [CONTRIBUTING](CONTRIBUTING.md) for more information.
+
+
+## Troubleshooting 
+If you run into issues, see if these get you over the line. 
+
+#### error:  schema cardano does not exist"
+
+Certain endpoints makes use of utility functions from  https://github.com/cardano-community/pg_cardano.  
+Install this extension in your db, and you should be good to go.
+
+
+#### error: permission denied for schema cardano
+This just mean you have to give the db user blockfrost uses to connect permission to the cardano schema
+```sql
+GRANT USAGE ON SCHEMA cardano TO username;
+```
+

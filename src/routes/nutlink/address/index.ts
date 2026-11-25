@@ -4,14 +4,13 @@ import * as ResponseTypes from '../../../types/responses/nutlink.js';
 import { getSchemaForEndpoint } from '@blockfrost/openapi';
 import { getDbSync, gracefulRelease } from '../../../utils/database.js';
 import axios from 'axios';
-import * as Sentry from '@sentry/node';
 import { handle404, handleInvalidAddress } from '../../../utils/error-handler.js';
 import {
   getAddressTypeAndPaymentCred,
   paymentCredToBech32Address,
 } from '../../../utils/validation.js';
 import { SQLQuery } from '../../../sql/index.js';
-import { nutlinkMetadataRequestCount } from '../../../utils/prometheus.js';
+import { nutlinkMetadataRequestCount, requestErrorLabels } from '../../../utils/prometheus.js';
 
 async function route(fastify: FastifyInstance) {
   fastify.route({
@@ -57,9 +56,9 @@ async function route(fastify: FastifyInstance) {
         //rows[0].metadata = null;
         //metadata is already set to null by SQL, so we don't have to do it here
 
-        try {
-          let url = null;
+        let url = null;
 
+        try {
           if (rows[0].metadata_url) {
             url = rows[0].metadata_url;
             // max 100 kB reply
@@ -78,32 +77,8 @@ async function route(fastify: FastifyInstance) {
             }
           }
         } catch (error) {
-          const axiosError = error as {
-            code?: string | number;
-            response?: {
-              status?: number;
-            };
-          };
-          const rawErrorCode = axiosError.code;
-          const rawStatusCode = axiosError.response?.status;
-
-          nutlinkMetadataRequestCount.inc({
-            error_code:
-              rawErrorCode !== undefined
-                ? String(rawErrorCode)
-                : rawStatusCode !== undefined
-                  ? 'unknown'
-                  : 'unknown',
-            status_code:
-              rawStatusCode !== undefined
-                ? String(rawStatusCode)
-                : rawErrorCode !== undefined
-                  ? 'unknown'
-                  : 'unknown',
-          });
-
-          Sentry.captureException(error);
-          console.error(error);
+          nutlinkMetadataRequestCount.inc(requestErrorLabels(error));
+          console.warn(`Failed to fetch nutlink metadata from URL: ${url}.`, error);
         }
 
         return reply.send(rows[0]);
